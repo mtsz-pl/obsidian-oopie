@@ -197,7 +197,7 @@ export default class OopiePlugin extends Plugin {
 		fail: Fail,
 		signal: AbortSignal,
 	): Promise<void> {
-		if (signal.aborted || plan.missing === 0) return;
+		if (signal.aborted || (plan.missing === 0 && plan.stale === 0)) return;
 		try {
 			await this.withClient(account, client =>
 				fetchAccount(this.app, client, plan, accountLabel(account), report,

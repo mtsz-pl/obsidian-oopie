@@ -71,6 +71,7 @@ export interface FolderPlan {
 export interface AccountPlan {
 	folders: FolderPlan[];
 	missing: number;
+	stale: number;
 }
 
 export async function scanAccount(
@@ -84,9 +85,10 @@ export async function scanAccount(
 	const folders = (await client.list()).filter(folder => folder.selectable);
 	const plans: FolderPlan[] = [];
 	let missing = 0;
+	let stale = 0;
 
 	for (const [index, folder] of folders.entries()) {
-		if (signal.aborted) return { folders: plans, missing };
+		if (signal.aborted) return { folders: plans, missing, stale };
 		const target = folder.delimiter
 			? join(output, ...folder.name.split(folder.delimiter))
 			: join(output, folder.name);
@@ -95,14 +97,16 @@ export async function scanAccount(
 		await client.select(folder.wire);
 
 		const messages = await client.messageIds();
+		const remote = new Set(messages.map(message => message.key));
 		const local = localKeys(app, target);
 		missing += messages.filter(message => !local.has(message.key)).length;
+		for (const key of local) if (!remote.has(key)) stale += 1;
 		plans.push({ folder, target, messages, local });
 		progress(t.scanning(folder.name, index + 1, folders.length), (index + 1) / folders.length);
 		await window.sleep(0);
 	}
 
-	return { folders: plans, missing };
+	return { folders: plans, missing, stale };
 }
 
 export async function fetchAccount(
