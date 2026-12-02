@@ -130,9 +130,11 @@ class AccountModal extends Modal {
 
 		const group = new SettingGroup(this.contentEl);
 		const textRow = (name: string, value: string, onChange: (value: string) => void) =>
-			group.addSetting(setting =>
-				setting.setName(name).addText(input => input.setValue(value).onChange(onChange)),
-			);
+			group.addSetting(setting => {
+				setting.setName(name).addText(input => {
+					input.setValue(value).onChange(onChange);
+				});
+			});
 
 		textRow(t.label, draft.name, value => {
 			draft.name = value.trim();
@@ -142,7 +144,7 @@ class AccountModal extends Modal {
 			...new Set(accounts.map(account => account.host).filter(Boolean)),
 		];
 
-		group.addSetting(setting =>
+		group.addSetting(setting => {
 			setting.setName(t.host).addText(input => {
 				input.setValue(draft.host).onChange(value => {
 					draft.host = value.trim();
@@ -150,8 +152,8 @@ class AccountModal extends Modal {
 				new ValueSuggest(this.app, input.inputEl, hosts, host => {
 					draft.host = host;
 				});
-			}),
-		);
+			});
+		});
 
 		textRow(t.port, String(draft.port), value => {
 			draft.port = Number(value) || 993;
@@ -163,7 +165,7 @@ class AccountModal extends Modal {
 
 		const folders = this.app.vault.getAllFolders().map(folder => folder.path);
 
-		group.addSetting(setting =>
+		group.addSetting(setting => {
 			setting
 				.setName(t.output)
 				.setDesc(t.outputDesc)
@@ -174,10 +176,10 @@ class AccountModal extends Modal {
 					new ValueSuggest(this.app, input.inputEl, folders, path => {
 						draft.output = path;
 					});
-				}),
-		);
+				});
+		});
 
-		group.addSetting(setting =>
+		group.addSetting(setting => {
 			setting
 				.setName(t.password)
 				.setDesc(t.passwordDesc)
@@ -187,8 +189,8 @@ class AccountModal extends Modal {
 						.onChange(value => {
 							draft.secretId = value ?? "";
 						}),
-				),
-		);
+				);
+		});
 
 		const buttons = this.contentEl.createDiv({ cls: "modal-button-container" });
 		const button = (
