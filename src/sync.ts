@@ -1,4 +1,4 @@
-import { App, TFile, TFolder, normalizePath, sanitizeHTMLToDom } from "obsidian";
+import { App, normalizePath, sanitizeHTMLToDom, stringifyYaml } from "obsidian";
 import PostalMime from "postal-mime";
 import { getTranslations } from "./i18n";
 import type { FolderInfo, ImapClient, MessageRef } from "./imap";
@@ -25,62 +25,40 @@ function serialize(task: () => Promise<void>): Promise<void> {
 	return run;
 }
 
-const RESERVED_NAMES = new Set([
-	"CON", "PRN", "AUX", "NUL",
-	"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
-	"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
-]);
+const RESERVED_NAME = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/;
 
 function join(...parts: string[]): string {
 	return normalizePath(parts.filter(Boolean).join("/"));
 }
 
-async function writeBinary(app: App, path: string, data: ArrayBuffer): Promise<void> {
-	await app.vault.adapter.writeBinary(path, data);
-}
-
-async function writeText(app: App, path: string, text: string): Promise<void> {
-	await app.vault.adapter.write(path, text);
-}
-
-async function deleteFolder(app: App, path: string): Promise<void> {
-	const folder = app.vault.getAbstractFileByPath(path);
-	if (folder) await app.fileManager.trashFile(folder);
-}
-
-export async function ensureDir(app: App, path: string): Promise<void> {
-	const adapter = app.vault.adapter;
-	const parts = normalizePath(path).split("/").filter(Boolean);
-	let current = "";
-	for (const part of parts) {
-		current = current ? `${current}/${part}` : part;
-		if (!(await adapter.exists(current))) await adapter.mkdir(current);
+async function ensureFolder(app: App, path: string): Promise<void> {
+	if (app.vault.getFolderByPath(path)) return;
+	try {
+		await app.vault.createFolder(path);
+	} catch (error) {
+		if (!app.vault.getFolderByPath(path)) throw error;
 	}
 }
 
-function toArrayBuffer(buffer: Buffer): ArrayBuffer {
-	if (buffer.byteOffset === 0 && buffer.byteLength === buffer.buffer.byteLength) {
-		return buffer.buffer as ArrayBuffer;
-	}
-	const start = buffer.byteOffset;
-	return buffer.buffer.slice(start, start + buffer.byteLength) as ArrayBuffer;
-}
-
-function yieldToUi(): Promise<void> {
-	return new Promise(resolve => window.setTimeout(resolve, 0));
+function toArrayBuffer(data: string | ArrayBuffer | ArrayBufferView): ArrayBuffer {
+	if (typeof data === "string") return new TextEncoder().encode(data).buffer;
+	if (data instanceof ArrayBuffer) return data;
+	return data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer;
 }
 
 function localKeys(app: App, target: string): Set<string> {
-	const folder = app.vault.getAbstractFileByPath(target);
-	if (!(folder instanceof TFolder)) return new Set();
+	const folder = app.vault.getFolderByPath(target);
+	if (!folder) return new Set();
 
-	const keys = new Set<string>();
-	for (const child of folder.children) {
-		if (!(child instanceof TFolder) || !KEY_RE.test(child.name)) continue;
-		const eml = app.vault.getAbstractFileByPath(`${child.path}/${child.name}.eml`);
-		if (eml instanceof TFile) keys.add(child.name);
-	}
-	return keys;
+	return new Set(
+		folder.children
+			.filter(
+				child =>
+					KEY_RE.test(child.name) &&
+					app.vault.getFileByPath(`${child.path}/${child.name}.eml`) !== null,
+			)
+			.map(child => child.name),
+	);
 }
 
 export interface FolderPlan {
@@ -113,16 +91,15 @@ export async function scanAccount(
 			? join(output, ...folder.name.split(folder.delimiter))
 			: join(output, folder.name);
 
-		await ensureDir(app, target);
+		await ensureFolder(app, target);
 		await client.select(folder.wire);
 
 		const messages = await client.messageIds();
 		const local = localKeys(app, target);
 		missing += messages.filter(message => !local.has(message.key)).length;
 		plans.push({ folder, target, messages, local });
-		progress(t.scanning(folder.name, index + 1, folders.length),
-			(index + 1) / folders.length);
-		await yieldToUi();
+		progress(t.scanning(folder.name, index + 1, folders.length), (index + 1) / folders.length);
+		await window.sleep(0);
 	}
 
 	return { folders: plans, missing };
@@ -151,18 +128,18 @@ export async function fetchAccount(
 			if (signal.aborted) return;
 			const dir = join(item.target, message.key);
 			const path = join(dir, `${message.key}.eml`);
-			await ensureDir(app, dir);
+			await ensureFolder(app, dir);
 
 			try {
 				const raw = toArrayBuffer(await client.download(message.uid));
-				await writeBinary(app, path, raw);
+				await app.vault.adapter.writeBinary(path, raw);
 				await serialize(async () => {
 					if (signal.aborted) {
 						await discard(app, path);
 						return;
 					}
-					await saveDerived(app, dir, message.key, item.folder.name, account,
-						await new PostalMime().parse(raw));
+					const email = await new PostalMime().parse(raw);
+					await saveDerived(app, dir, message.key, item.folder.name, account, email);
 				});
 			} catch (error) {
 				if (signal.aborted) return;
@@ -172,14 +149,14 @@ export async function fetchAccount(
 			}
 
 			done += 1;
-			progress(t.fetching(item.folder.name, index + 1, pending.length),
-				done / plan.missing);
-			await yieldToUi();
+			progress(t.fetching(item.folder.name, index + 1, pending.length), done / plan.missing);
+			await window.sleep(0);
 		}
 
 		for (const key of item.local) {
 			if (remote.has(key)) continue;
-			await deleteFolder(app, join(item.target, key));
+			const folder = app.vault.getFolderByPath(join(item.target, key));
+			if (folder) await app.fileManager.trashFile(folder);
 		}
 	}
 }
@@ -201,16 +178,16 @@ async function saveDerived(
 	email: ParsedEmail,
 ): Promise<void> {
 	const note = noteName(email, key);
-	const entries = [...attachmentEntries(email, key, note)];
+	const entries = attachmentEntries(email, key, note);
+	const names = entries.map(entry => entry.name);
 
-	await writeText(app, `${dir}/${note}`,
-		renderNote(key, folder, email, account, entries.map(entry => entry.name)));
+	await app.vault.adapter.write(`${dir}/${note}`, renderNote(key, folder, email, account, names));
 
 	for (const entry of entries) {
-		await writeBinary(app, `${dir}/${entry.name}`, toData(entry.content));
+		await app.vault.adapter.writeBinary(`${dir}/${entry.name}`, toArrayBuffer(entry.content));
 	}
 
-	const legacy = app.vault.getAbstractFileByPath(`${dir}/${key}.md`);
+	const legacy = app.vault.getFileByPath(`${dir}/${key}.md`);
 	if (note !== `${key}.md` && legacy) await app.fileManager.trashFile(legacy);
 }
 
@@ -222,7 +199,11 @@ function htmlToText(html: string): string {
 	const fragment = sanitizeHTMLToDom(html);
 	fragment.querySelectorAll("style, script, head").forEach(node => node.remove());
 	const text = fragment.textContent ?? "";
-	return text.split("\n").map(line => line.trim()).filter(Boolean).join("\n");
+	return text
+		.split("\n")
+		.map(line => line.trim())
+		.filter(Boolean)
+		.join("\n");
 }
 
 type Address = { address?: string };
@@ -230,7 +211,10 @@ type Address = { address?: string };
 function addressList(value?: Address | Address[]): string {
 	if (!value) return "";
 	const list = Array.isArray(value) ? value : [value];
-	return list.map(address => address.address ?? "").filter(Boolean).join(", ");
+	return list
+		.map(address => address.address ?? "")
+		.filter(Boolean)
+		.join(", ");
 }
 
 function isoDate(email: ParsedEmail): string {
@@ -247,25 +231,10 @@ function safeFilename(name: string, fallback: string): string {
 
 	const dot = cleaned.indexOf(".");
 	const stem = (dot >= 0 ? cleaned.slice(0, dot) : cleaned).toUpperCase();
-	if (RESERVED_NAMES.has(stem)) {
-		cleaned = dot >= 0
-			? `${cleaned.slice(0, dot)}-_${cleaned.slice(dot)}`
-			: `${cleaned}-_`;
+	if (RESERVED_NAME.test(stem)) {
+		cleaned = dot >= 0 ? `${cleaned.slice(0, dot)}-_${cleaned.slice(dot)}` : `${cleaned}-_`;
 	}
 	return cleaned;
-}
-
-function toData(content: ParsedAttachment["content"]): ArrayBuffer {
-	if (typeof content === "string") {
-		const bytes = new TextEncoder().encode(content);
-		const start = bytes.byteOffset;
-		return bytes.buffer.slice(start, start + bytes.byteLength);
-	}
-	if (content instanceof Uint8Array) {
-		const start = content.byteOffset;
-		return content.buffer.slice(start, start + content.byteLength) as ArrayBuffer;
-	}
-	return content;
 }
 
 function noteName(email: ParsedEmail, key: string): string {
@@ -273,13 +242,10 @@ function noteName(email: ParsedEmail, key: string): string {
 	return `${subject.slice(0, 60).replace(/[. ]+$/, "") || key}.md`;
 }
 
-function* attachmentEntries(
-	email: ParsedEmail,
-	key: string,
-	note: string,
-): Generator<AttachmentEntry> {
+function attachmentEntries(email: ParsedEmail, key: string, note: string): AttachmentEntry[] {
 	const reserved = new Set([`${key}.eml`, note]);
 	const seen = new Map<string, number>();
+	const entries: AttachmentEntry[] = [];
 
 	for (const [index, attachment] of email.attachments.entries()) {
 		if (!attachment.filename || attachment.disposition === "inline") continue;
@@ -290,14 +256,15 @@ function* attachmentEntries(
 
 		if (count > 0) {
 			const dot = name.lastIndexOf(".");
-			name = dot > 0
-				? `${name.slice(0, dot)}-${count}${name.slice(dot)}`
-				: `${name}-${count}`;
+			name =
+				dot > 0 ? `${name.slice(0, dot)}-${count}${name.slice(dot)}` : `${name}-${count}`;
 		}
 		if (reserved.has(name)) name = `attachment-${name}`;
 
-		yield { name, content: attachment.content };
+		entries.push({ name, content: attachment.content });
 	}
+
+	return entries;
 }
 
 function renderNote(
@@ -307,22 +274,20 @@ function renderNote(
 	account: string,
 	attachments: string[],
 ): string {
-	const fields: Array<[string, string]> = [
-		["account", account],
-		["folder", folder],
-		["subject", decodeEntities(email.subject ?? "")],
-		["from", decodeEntities(addressList(email.from))],
-		["to", decodeEntities(addressList(email.to))],
-		["date", isoDate(email)],
-		["message-id", email.messageId ?? ""],
-	];
-
-	const lines = ["---"];
-	for (const [name, value] of fields) lines.push(`${name}: ${JSON.stringify(value)}`);
+	const frontmatter: Record<string, string | string[]> = {
+		account,
+		folder,
+		subject: decodeEntities(email.subject ?? ""),
+		from: decodeEntities(addressList(email.from)),
+		to: decodeEntities(addressList(email.to)),
+		date: isoDate(email),
+		"message-id": email.messageId ?? "",
+	};
 	if (attachments.length > 0) {
-		lines.push(`attachments: ${JSON.stringify(attachments.map(name => `[[${name}]]`))}`);
+		frontmatter.attachments = attachments.map(name => `[[${name}]]`);
 	}
-	lines.push("---", "", `![[${key}.eml]]`, "");
+
+	const lines = ["---", stringifyYaml(frontmatter).trimEnd(), "---", "", `![[${key}.eml]]`, ""];
 
 	const text = email.text?.trim() || htmlToText(email.html ?? "");
 	if (text) lines.push(text, "");

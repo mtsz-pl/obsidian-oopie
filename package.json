@@ -5,7 +5,8 @@
 	"main": "main.js",
 	"scripts": {
 		"dev": "esbuild src/main.ts --bundle --format=cjs --sourcemap=inline --watch --platform=node --external:obsidian --outfile=main.js",
-		"build": "esbuild src/main.ts --bundle --minify --format=cjs --platform=node --external:obsidian --outfile=main.js"
+		"build": "npm run typecheck && esbuild src/main.ts --bundle --minify --format=cjs --platform=node --external:obsidian --outfile=main.js",
+		"typecheck": "tsc --noEmit"
 	},
 	"author": "mtsz.pl",
 	"license": "MIT",

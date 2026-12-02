@@ -7,8 +7,9 @@ import {
 	SettingGroup,
 } from "obsidian";
 import type { SettingDefinitionItem, TextComponent } from "obsidian";
+import { accountLabel, connectAccount } from "./account";
 import { getTranslations } from "./i18n";
-import { defaultPort, ImapClient, type Security } from "./imap";
+import { defaultPort, type ImapClient, type Security } from "./imap";
 import type OopiePlugin from "./main";
 
 export interface AccountSettings {
@@ -38,10 +39,6 @@ export const DEFAULT_ACCOUNT: AccountSettings = {
 export const DEFAULT_SETTINGS: OopieSettings = {
 	accounts: [{ ...DEFAULT_ACCOUNT }],
 };
-
-function accountLabel(account: AccountSettings, index: number): string {
-	return account.name || account.user || getTranslations().accountName(index + 1);
-}
 
 class ValueSuggest extends AbstractInputSuggest<string> {
 	constructor(
@@ -85,8 +82,7 @@ class ConfirmModal extends Modal {
 		this.contentEl.createEl("p", { text: this.message });
 
 		const row = this.contentEl.createDiv({ cls: "modal-button-container" });
-		row.createEl("button", { text: t.cancel })
-			.addEventListener("click", () => this.close());
+		row.createEl("button", { text: t.cancel }).addEventListener("click", () => this.close());
 		row.createEl("button", { text: t.delete, cls: "mod-warning" }).addEventListener(
 			"click",
 			() => {
@@ -143,9 +139,7 @@ class AccountModal extends Modal {
 			draft.name = value.trim();
 		});
 
-		const hosts = [
-			...new Set(accounts.map(account => account.host).filter(Boolean)),
-		];
+		const hosts = [...new Set(accounts.map(account => account.host).filter(Boolean))];
 
 		group.addSetting(setting => {
 			setting.setName(t.host).addText(input => {
@@ -161,16 +155,16 @@ class AccountModal extends Modal {
 		let portField: TextComponent | undefined;
 
 		group.addSetting(setting => {
-			setting
-				.setName(t.security)
-				.addDropdown(dropdown => dropdown
+			setting.setName(t.security).addDropdown(dropdown => {
+				dropdown
 					.addOption("tls", "SSL/TLS")
 					.addOption("starttls", "STARTTLS")
 					.setValue(draft.security)
 					.onChange(value => {
 						draft.security = value as Security;
 						portField?.setPlaceholder(String(defaultPort(draft.security)));
-					}));
+					});
+			});
 		});
 
 		group.addSetting(setting => {
@@ -224,8 +218,11 @@ class AccountModal extends Modal {
 			text: string,
 			cls: string | undefined,
 			action: () => Promise<void> | void,
-		) => buttons.createEl("button", { text, cls })
-			.addEventListener("click", () => void action());
+		): void => {
+			buttons
+				.createEl("button", { text, cls })
+				.addEventListener("click", () => void action());
+		};
 
 		const testResult = buttons.createSpan({ cls: "oopie-test-result" });
 		const test = buttons.createEl("button", { text: t.testConnection });
@@ -243,7 +240,7 @@ class AccountModal extends Modal {
 
 		if (existing) {
 			button(t.delete, "mod-warning", async () => {
-				const label = accountLabel(existing, this.index);
+				const label = accountLabel(existing, t.accountName(this.index + 1));
 				if (!(await confirmDelete(this.app, t.deleteAccount(label)))) return;
 				accounts.splice(this.index, 1);
 				await this.plugin.saveSettings();
@@ -263,22 +260,16 @@ class AccountModal extends Modal {
 		result.removeClass("oopie-test-success", "oopie-test-error");
 		result.setText(t.testing);
 
-		const client = new ImapClient();
+		let client: ImapClient | undefined;
 		try {
-			if (!draft.host || !draft.user) throw new Error(t.missingHostUser);
-			const password = this.app.secretStorage.getSecret(draft.secretId);
-			if (!password) throw new Error(t.missingSecret);
-
-			const port = draft.port || defaultPort(draft.security);
-			await client.connect(draft.host, port, draft.security);
-			await client.login(draft.user, password);
+			client = await connectAccount(this.app, draft);
 			result.setText(t.testSuccess);
 			result.addClass("oopie-test-success");
 		} catch (error) {
 			result.setText((error as Error).message);
 			result.addClass("oopie-test-error");
 		} finally {
-			await client.logout();
+			await client?.logout();
 			button.disabled = false;
 		}
 	}
@@ -305,10 +296,8 @@ export class OopieSettingTab extends PluginSettingTab {
 				type: "list",
 				emptyState: t.emptyAccounts,
 				items: accounts.map((account, index) => ({
-					name: accountLabel(account, index),
-					desc: [account.user, account.host, account.output]
-						.filter(Boolean)
-						.join(" · "),
+					name: accountLabel(account, t.accountName(index + 1)),
+					desc: [account.user, account.host, account.output].filter(Boolean).join(" · "),
 					action: () => new AccountModal(this.app, this.plugin, this, index).open(),
 				})),
 				onReorder: (oldIndex: number, newIndex: number) => {

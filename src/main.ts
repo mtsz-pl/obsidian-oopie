@@ -1,6 +1,7 @@
-import { Notice, Plugin, ProgressBarComponent, normalizePath } from "obsidian";
+import { Notice, Plugin, ProgressBarComponent } from "obsidian";
+import { accountLabel, connectAccount } from "./account";
 import { getTranslations } from "./i18n";
-import { defaultPort, ImapClient } from "./imap";
+import { defaultPort, type ImapClient } from "./imap";
 import { fetchAccount, scanAccount, type AccountPlan, type Progress } from "./sync";
 import {
 	DEFAULT_ACCOUNT,
@@ -16,12 +17,16 @@ interface PlannedAccount {
 	index: number;
 }
 
-function scale([start, end]: [number, number], value: number): number {
-	return start + (end - start) * value;
+type Fail = (account: AccountSettings, error: unknown, context?: string) => void;
+
+function scale(value: number, from: number, to: number): number {
+	return from + (to - from) * value;
 }
 
-function labelOf(account: AccountSettings): string {
-	return account.name || account.user || "account";
+function sum(values: Iterable<number>): number {
+	let total = 0;
+	for (const value of values) total += value;
+	return total;
 }
 
 export default class OopiePlugin extends Plugin {
@@ -49,9 +54,7 @@ export default class OopiePlugin extends Plugin {
 
 	async loadSettings(): Promise<void> {
 		const data = (await this.loadData()) as Partial<OopieSettings> | null;
-		const stored = Array.isArray(data?.accounts)
-			? data.accounts
-			: [{ ...DEFAULT_ACCOUNT }];
+		const stored = Array.isArray(data?.accounts) ? data.accounts : [{ ...DEFAULT_ACCOUNT }];
 		const accounts = stored.map(account => {
 			const merged = { ...DEFAULT_ACCOUNT, ...account };
 			const port = merged.port === defaultPort(merged.security) ? 0 : merged.port;
@@ -111,12 +114,8 @@ export default class OopiePlugin extends Plugin {
 		};
 
 		const failures: string[] = [];
-		const fail = (
-			account: AccountSettings,
-			error: unknown,
-			context?: string,
-		): void => {
-			const where = context ? `${labelOf(account)}: ${context}` : labelOf(account);
+		const fail = (account: AccountSettings, error: unknown, context?: string): void => {
+			const where = context ? `${accountLabel(account)}: ${context}` : accountLabel(account);
 			failures.push(`${where}: ${(error as Error).message}`);
 			console.error("oopie", account.name, context ?? "", error);
 		};
@@ -142,84 +141,83 @@ export default class OopiePlugin extends Plugin {
 	private async syncAll(
 		accounts: AccountSettings[],
 		progress: Progress,
-		fail: (account: AccountSettings, error: unknown, context?: string) => void,
+		fail: Fail,
 		signal: AbortSignal,
 	): Promise<void> {
 		const scanEnd = 0.4;
 		const scanStates = new Map<number, number>();
-		const reportScan = (index: number, message: string, fraction?: number): void => {
-			scanStates.set(index, fraction ?? 0);
-			const total = [...scanStates.values()].reduce((a, b) => a + b, 0);
-			const average = total / accounts.length;
-			progress(`${labelOf(accounts[index])}: ${message}`,
-				scale([0, scanEnd], average));
+		const reportScan = (index: number, message: string, fraction = 0): void => {
+			scanStates.set(index, fraction);
+			const average = sum(scanStates.values()) / accounts.length;
+			progress(`${accountLabel(accounts[index])}: ${message}`, scale(average, 0, scanEnd));
 		};
 
-		const scanned = await Promise.all(accounts.map(async (account, index) => {
-			if (signal.aborted) return null;
-			try {
-				const plan = await this.withClient(account, client =>
-					scanAccount(this.app, client, normalizePath(account.output.trim()),
-						(message, fraction) => reportScan(index, message, fraction), signal));
-				return { account, plan, index };
-			} catch (error) {
-				if (!signal.aborted) fail(account, error);
-				return null;
-			}
-		}));
+		const scanned = await Promise.all(
+			accounts.map((account, index) =>
+				this.scanOne(account, index, reportScan, fail, signal)),
+		);
 
 		const plans = scanned.filter((entry): entry is PlannedAccount => entry !== null);
-		const total = plans.reduce((sum, entry) => sum + entry.plan.missing, 0);
+		const total = sum(plans.map(entry => entry.plan.missing));
 		const fetchStates = new Map<number, number>();
 
-		await Promise.all(plans.map(async ({ account, plan, index }) => {
-			if (signal.aborted || plan.missing === 0) return;
-			try {
-				await this.withClient(account, client =>
-					fetchAccount(this.app, client, plan, labelOf(account), (message, fraction) => {
-						fetchStates.set(index, (fraction ?? 0) * plan.missing);
-						const done = [...fetchStates.values()].reduce((a, b) => a + b, 0);
-						progress(`${labelOf(account)}: ${message}`,
-							scale([scanEnd, 1], total === 0 ? 1 : done / total));
-					}, (context, error) => fail(account, error, context), signal));
-			} catch (error) {
-				if (!signal.aborted) fail(account, error);
-			}
-		}));
+		await Promise.all(plans.map(({ account, plan, index }) =>
+			this.fetchOne(account, plan, (message, fraction = 0) => {
+				fetchStates.set(index, fraction * plan.missing);
+				const done = sum(fetchStates.values());
+				progress(`${accountLabel(account)}: ${message}`,
+					scale(total === 0 ? 1 : done / total, scanEnd, 1));
+			}, fail, signal),
+		));
+	}
+
+	private async scanOne(
+		account: AccountSettings,
+		index: number,
+		report: (index: number, message: string, fraction?: number) => void,
+		fail: Fail,
+		signal: AbortSignal,
+	): Promise<PlannedAccount | null> {
+		if (signal.aborted) return null;
+		try {
+			const plan = await this.withClient(account, client =>
+				scanAccount(this.app, client, account.output.trim(),
+					(message, fraction) => report(index, message, fraction), signal));
+			return { account, plan, index };
+		} catch (error) {
+			if (!signal.aborted) fail(account, error);
+			return null;
+		}
+	}
+
+	private async fetchOne(
+		account: AccountSettings,
+		plan: AccountPlan,
+		report: Progress,
+		fail: Fail,
+		signal: AbortSignal,
+	): Promise<void> {
+		if (signal.aborted || plan.missing === 0) return;
+		try {
+			await this.withClient(account, client =>
+				fetchAccount(this.app, client, plan, accountLabel(account), report,
+					(context, error) => fail(account, error, context), signal));
+		} catch (error) {
+			if (!signal.aborted) fail(account, error);
+		}
 	}
 
 	private async withClient<T>(
 		account: AccountSettings,
 		task: (client: ImapClient) => Promise<T>,
 	): Promise<T> {
-		const client = await this.connect(account);
+		const client = await connectAccount(this.app, account);
 		this.clients.add(client);
 		try {
 			return await task(client);
 		} finally {
 			this.clients.delete(client);
 			await client.logout();
-		}
-	}
-
-	private async connect(account: AccountSettings): Promise<ImapClient> {
-		if (!account.host || !account.user) throw new Error(this.t.missingHostUser);
-
-		const password = this.app.secretStorage.getSecret(account.secretId);
-		if (!password) throw new Error(this.t.missingSecret);
-
-		const client = new ImapClient();
-		try {
-			await client.connect(
-				account.host,
-				account.port || defaultPort(account.security),
-				account.security,
-			);
-			await client.login(account.user, password);
-			return client;
-		} catch (error) {
-			client.disconnect();
-			throw error;
 		}
 	}
 }

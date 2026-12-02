@@ -8,6 +8,7 @@ export type Security = "tls" | "starttls";
 const TIMEOUT_MS = 30_000;
 const MAX_LINE = 64 * 1024;
 const MAX_LITERAL = 256 * 1024 * 1024;
+const LIST_RE = /^\* LIST \((?<flags>[^)]*)\) (?:"(?<delimiter>[^"]*)"|NIL) (?<name>.*)$/;
 
 export function defaultPort(security: Security): number {
 	return security === "starttls" ? 143 : 993;
@@ -137,9 +138,7 @@ export class ImapClient {
 		const folders: FolderInfo[] = [];
 		for (const item of await this.command('LIST "" "*"')) {
 			if (!item.line.startsWith("* LIST")) continue;
-			const match =
-				/^\* LIST \((?<flags>[^)]*)\) (?:"(?<delimiter>[^"]*)"|NIL) (?<name>.*)$/
-					.exec(item.line);
+			const match = LIST_RE.exec(item.line);
 			const groups = match?.groups;
 			if (!groups) continue;
 
