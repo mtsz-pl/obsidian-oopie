@@ -203,7 +203,7 @@ function isoDate(email: ParsedEmail): string {
 
 function safeFilename(name: string, fallback: string): string {
 	const base = (name.split(/[\\/]/).pop() ?? "").trim().replace(/^[. ]+|[. ]+$/g, "");
-	const cleaned = base.replace(/[\x00-\x1f<>:"/\\|?*[\]]/g, "_");
+	const cleaned = base.replace(/[\p{Cc}<>:"/\\|?*[\]]/gu, "_");
 	return cleaned || fallback;
 }
 
@@ -211,7 +211,7 @@ function toData(content: ParsedAttachment["content"]): ArrayBuffer {
 	if (typeof content === "string") {
 		const bytes = new TextEncoder().encode(content);
 		const start = bytes.byteOffset;
-		return bytes.buffer.slice(start, start + bytes.byteLength) as ArrayBuffer;
+		return bytes.buffer.slice(start, start + bytes.byteLength);
 	}
 	if (content instanceof Uint8Array) {
 		const start = content.byteOffset;

@@ -66,28 +66,18 @@ export default class OopiePlugin extends Plugin {
 		}
 
 		const notice = new Notice(this.t.starting, 0);
-		notice.containerEl.style.width = "360px";
-		notice.containerEl.style.maxWidth = "360px";
-		notice.messageEl.style.whiteSpace = "nowrap";
-		notice.messageEl.style.overflow = "hidden";
-		notice.messageEl.style.textOverflow = "ellipsis";
+		notice.containerEl.addClass("oopie-notice");
+		notice.messageEl.addClass("oopie-notice-message");
 
-		const row = notice.containerEl.createDiv();
-		row.style.display = "flex";
-		row.style.alignItems = "center";
-		row.style.gap = "8px";
+		const row = notice.containerEl.createDiv({ cls: "oopie-progress" });
 
 		const bar = new ProgressBarComponent(row);
 		const barEl = row.lastElementChild as HTMLElement | null;
-		if (barEl) {
-			barEl.style.flex = "1";
-			barEl.style.width = "0";
-		}
+		if (barEl) barEl.addClass("oopie-progress-bar");
 
 		const controller = new AbortController();
 		const signal = controller.signal;
-		const cancel = row.createEl("button", { text: this.t.cancel });
-		cancel.style.flex = "0 0 auto";
+		const cancel = row.createEl("button", { text: this.t.cancel, cls: "oopie-cancel" });
 		cancel.addEventListener("click", () => {
 			controller.abort();
 			for (const client of this.clients) client.disconnect();
@@ -149,7 +139,7 @@ export default class OopiePlugin extends Plugin {
 				const plan = await this.withClient(account, client =>
 					scanAccount(this.app, client, normalizePath(account.output.trim()),
 						(message, fraction) => reportScan(index, message, fraction), signal));
-				return { account, plan, index } as PlannedAccount;
+				return { account, plan, index };
 			} catch (error) {
 				if (!signal.aborted) fail(account, error);
 				return null;

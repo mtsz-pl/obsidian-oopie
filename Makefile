@@ -9,6 +9,6 @@ build:
 
 deploy:
 	mkdir -p "$(PLUGIN_DIR)"
-	cp main.js manifest.json "$(PLUGIN_DIR)/"
+	cp main.js manifest.json styles.css "$(PLUGIN_DIR)/"
 
 all: build deploy

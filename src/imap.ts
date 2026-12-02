@@ -145,9 +145,13 @@ export class ImapClient {
 	}
 
 	private async need(): Promise<void> {
-		if (this.failure) throw this.failure;
+		const before = this.failure;
+		if (before) throw before;
+
 		await new Promise<void>(resolve => this.waiters.push(resolve));
-		if (this.failure) throw this.failure;
+
+		const after = this.failure;
+		if (after) throw after;
 	}
 
 	private async readLine(): Promise<string> {

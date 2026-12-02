@@ -248,11 +248,10 @@ export class OopieSettingTab extends PluginSettingTab {
 						.join(" · "),
 					action: () => new AccountModal(this.app, this.plugin, this, index).open(),
 				})),
-				onReorder: async (oldIndex: number, newIndex: number) => {
+				onReorder: (oldIndex: number, newIndex: number) => {
 					const [moved] = accounts.splice(oldIndex, 1);
 					accounts.splice(newIndex, 0, moved);
-					await this.plugin.saveSettings();
-					this.update();
+					void this.plugin.saveSettings().then(() => this.update());
 				},
 				addItem: {
 					name: t.addAccount,

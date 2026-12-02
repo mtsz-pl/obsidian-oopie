@@ -1,0 +1,25 @@
+.oopie-notice {
+	width: 360px;
+	max-width: 360px;
+}
+
+.oopie-notice-message {
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.oopie-progress {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.oopie-progress-bar {
+	flex: 1;
+	width: 0;
+}
+
+.oopie-cancel {
+	flex: 0 0 auto;
+}
