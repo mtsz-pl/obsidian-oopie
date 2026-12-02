@@ -8,7 +8,7 @@ import {
 } from "obsidian";
 import type { SettingDefinitionItem, TextComponent } from "obsidian";
 import { getTranslations } from "./i18n";
-import { defaultPort, type Security } from "./imap";
+import { defaultPort, ImapClient, type Security } from "./imap";
 import type OopiePlugin from "./main";
 
 export interface AccountSettings {
@@ -227,6 +227,10 @@ class AccountModal extends Modal {
 		) => buttons.createEl("button", { text, cls })
 			.addEventListener("click", () => void action());
 
+		const testResult = buttons.createSpan({ cls: "oopie-test-result" });
+		const test = buttons.createEl("button", { text: t.testConnection });
+		test.addEventListener("click", () => void this.testConnection(draft, test, testResult));
+
 		button(t.save, "mod-cta", async () => {
 			if (this.index >= 0) accounts[this.index] = { ...draft };
 			else accounts.push({ ...draft });
@@ -246,6 +250,36 @@ class AccountModal extends Modal {
 				this.close();
 				this.tab.update();
 			});
+		}
+	}
+
+	private async testConnection(
+		draft: AccountSettings,
+		button: HTMLButtonElement,
+		result: HTMLElement,
+	): Promise<void> {
+		const t = getTranslations();
+		button.disabled = true;
+		result.removeClass("oopie-test-success", "oopie-test-error");
+		result.setText(t.testing);
+
+		const client = new ImapClient();
+		try {
+			if (!draft.host || !draft.user) throw new Error(t.missingHostUser);
+			const password = this.app.secretStorage.getSecret(draft.secretId);
+			if (!password) throw new Error(t.missingSecret);
+
+			const port = draft.port || defaultPort(draft.security);
+			await client.connect(draft.host, port, draft.security);
+			await client.login(draft.user, password);
+			result.setText(t.testSuccess);
+			result.addClass("oopie-test-success");
+		} catch (error) {
+			result.setText((error as Error).message);
+			result.addClass("oopie-test-error");
+		} finally {
+			await client.logout();
+			button.disabled = false;
 		}
 	}
 

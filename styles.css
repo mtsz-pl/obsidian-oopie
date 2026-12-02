@@ -23,3 +23,17 @@
 .oopie-cancel {
 	flex: 0 0 auto;
 }
+
+.oopie-test-result {
+	margin-inline-end: auto;
+	align-self: center;
+	font-size: var(--font-ui-small);
+}
+
+.oopie-test-success {
+	color: var(--text-success);
+}
+
+.oopie-test-error {
+	color: var(--text-error);
+}

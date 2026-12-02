@@ -15,6 +15,22 @@ interface AttachmentEntry {
 
 const KEY_RE = /^[0-9a-f]{16}$/;
 
+// Downloads run in parallel across accounts, but MIME parsing and vault writes
+// are CPU- and main-thread-bound, so they run one at a time.
+let derivedQueue: Promise<void> = Promise.resolve();
+
+function serialize(task: () => Promise<void>): Promise<void> {
+	const run = derivedQueue.then(task, task);
+	derivedQueue = run.catch(() => undefined);
+	return run;
+}
+
+const RESERVED_NAMES = new Set([
+	"CON", "PRN", "AUX", "NUL",
+	"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+	"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+]);
+
 function join(...parts: string[]): string {
 	return normalizePath(parts.filter(Boolean).join("/"));
 }
@@ -140,8 +156,14 @@ export async function fetchAccount(
 			try {
 				const raw = toArrayBuffer(await client.download(message.uid));
 				await writeBinary(app, path, raw);
-				await saveDerived(app, dir, message.key, item.folder.name, account,
-					await new PostalMime().parse(raw));
+				await serialize(async () => {
+					if (signal.aborted) {
+						await discard(app, path);
+						return;
+					}
+					await saveDerived(app, dir, message.key, item.folder.name, account,
+						await new PostalMime().parse(raw));
+				});
 			} catch (error) {
 				if (signal.aborted) return;
 				if (!client.connected) throw error;
@@ -220,8 +242,17 @@ function isoDate(email: ParsedEmail): string {
 
 function safeFilename(name: string, fallback: string): string {
 	const base = (name.split(/[\\/]/).pop() ?? "").trim().replace(/^[. ]+|[. ]+$/g, "");
-	const cleaned = base.replace(/[\p{Cc}<>:"/\\|?*[\]]/gu, "_");
-	return cleaned || fallback;
+	let cleaned = base.replace(/[\p{Cc}<>:"/\\|?*[\]]/gu, "_");
+	if (!cleaned) return fallback;
+
+	const dot = cleaned.indexOf(".");
+	const stem = (dot >= 0 ? cleaned.slice(0, dot) : cleaned).toUpperCase();
+	if (RESERVED_NAMES.has(stem)) {
+		cleaned = dot >= 0
+			? `${cleaned.slice(0, dot)}-_${cleaned.slice(dot)}`
+			: `${cleaned}-_`;
+	}
+	return cleaned;
 }
 
 function toData(content: ParsedAttachment["content"]): ArrayBuffer {

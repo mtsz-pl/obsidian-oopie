@@ -6,6 +6,8 @@ import { decodeImapUtf7, quoteMailbox } from "./utf7";
 export type Security = "tls" | "starttls";
 
 const TIMEOUT_MS = 30_000;
+const MAX_LINE = 64 * 1024;
+const MAX_LITERAL = 256 * 1024 * 1024;
 
 export function defaultPort(security: Security): number {
 	return security === "starttls" ? 143 : 993;
@@ -219,9 +221,12 @@ export class ImapClient {
 	private async readLine(): Promise<string> {
 		let end = this.buffer.indexOf("\r\n");
 		while (end < 0) {
+			if (this.buffer.length > MAX_LINE) throw new Error("response line too long");
 			await this.need();
 			end = this.buffer.indexOf("\r\n");
 		}
+		if (end > MAX_LINE) throw new Error("response line too long");
+
 		const line = this.buffer.subarray(0, end).toString("utf8");
 		this.buffer = this.buffer.subarray(end + 2);
 		return line;
@@ -273,7 +278,9 @@ export class ImapClient {
 			const line = await this.readLine();
 			const literal = /\{(\d+)\}$/.exec(line);
 			if (literal) {
-				items.push({ line, literal: await this.readBytes(Number(literal[1])) });
+				const size = Number(literal[1]);
+				if (size > MAX_LITERAL) throw new Error(`literal too large (${size} bytes)`);
+				items.push({ line, literal: await this.readBytes(size) });
 				continue;
 			}
 			if (line.startsWith(`${tag} `)) {

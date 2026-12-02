@@ -28,6 +28,7 @@ export default class OopiePlugin extends Plugin {
 	settings: OopieSettings = { accounts: [{ ...DEFAULT_ACCOUNT }] };
 	private readonly t = getTranslations();
 	private readonly clients = new Set<ImapClient>();
+	private running = false;
 
 	async onload(): Promise<void> {
 		await this.loadSettings();
@@ -64,12 +65,23 @@ export default class OopiePlugin extends Plugin {
 	}
 
 	private async run(): Promise<void> {
+		if (this.running) return;
+
 		const accounts = this.settings.accounts.filter(account => account.output.trim());
 		if (accounts.length === 0) {
 			new Notice(this.t.configureAccount);
 			return;
 		}
 
+		this.running = true;
+		try {
+			await this.sync(accounts);
+		} finally {
+			this.running = false;
+		}
+	}
+
+	private async sync(accounts: AccountSettings[]): Promise<void> {
 		const notice = new Notice(this.t.starting, 0);
 		notice.containerEl.addClass("oopie-notice");
 		notice.messageEl.addClass("oopie-notice-message");

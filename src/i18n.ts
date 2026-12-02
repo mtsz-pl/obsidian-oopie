@@ -27,6 +27,9 @@ export interface Translations {
 	outputDesc: string;
 	password: string;
 	passwordDesc: string;
+	testConnection: string;
+	testing: string;
+	testSuccess: string;
 	save: string;
 	cancel: string;
 	delete: string;
@@ -63,6 +66,9 @@ const en: Translations = {
 	outputDesc: "Vault folder that receives this account's mail tree",
 	password: "IMAP password",
 	passwordDesc: "Stored in Obsidian SecretStorage, not in data.json",
+	testConnection: "Test connection",
+	testing: "Testing…",
+	testSuccess: "Connection works",
 	save: "Save",
 	cancel: "Cancel",
 	delete: "Delete",
@@ -99,6 +105,9 @@ const pl: Translations = {
 	outputDesc: "Folder w skarbcu, do którego trafia poczta tego konta",
 	password: "Hasło IMAP",
 	passwordDesc: "Przechowywane w SecretStorage Obsidiana, nie w data.json",
+	testConnection: "Testuj połączenie",
+	testing: "Testowanie…",
+	testSuccess: "Połączenie działa",
 	save: "Zapisz",
 	cancel: "Anuluj",
 	delete: "Usuń",
