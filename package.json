@@ -1,0 +1,21 @@
+{
+	"name": "oopie",
+	"version": "0.1.0",
+	"description": "Sync IMAP mail into your vault as EML files, Markdown sidecars and attachments.",
+	"main": "main.js",
+	"scripts": {
+		"dev": "esbuild src/main.ts --bundle --format=cjs --sourcemap=inline --watch --platform=node --external:obsidian --outfile=main.js",
+		"build": "esbuild src/main.ts --bundle --minify --format=cjs --platform=node --external:obsidian --outfile=main.js"
+	},
+	"author": "mtsz.pl",
+	"license": "MIT",
+	"devDependencies": {
+		"@types/node": "^26.6.11",
+		"esbuild": "^0.28.2",
+		"obsidian": "^1.14.4",
+		"typescript": "^5.9.0"
+	},
+	"dependencies": {
+		"postal-mime": "^4.2.1"
+	}
+}

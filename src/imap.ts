@@ -1,0 +1,220 @@
+import { createHash } from "crypto";
+import * as tls from "tls";
+import { decodeImapUtf7, quoteMailbox } from "./utf7";
+
+export interface FolderInfo {
+	wire: string;
+	name: string;
+	delimiter: string;
+	selectable: boolean;
+}
+
+export interface MessageRef {
+	uid: string;
+	key: string;
+}
+
+interface Item {
+	line: string;
+	literal?: Buffer;
+}
+
+export function messageKey(messageId: string | undefined, uid: string): string {
+	const value = messageId ? Buffer.from(messageId, "utf8") : Buffer.from(uid, "utf8");
+	return createHash("sha1").update(value).digest("hex").slice(0, 16);
+}
+
+export class ImapClient {
+	private socket: tls.TLSSocket | null = null;
+	private buffer = Buffer.alloc(0);
+	private literals: Buffer[] = [];
+	private literalSize = 0;
+	private needBytes = 0;
+	private waiters: Array<() => void> = [];
+	private failure: Error | null = null;
+	private tag = 0;
+
+	async connect(host: string, port: number): Promise<void> {
+		const socket = tls.connect({ host, port, servername: host });
+		this.socket = socket;
+
+		socket.on("data", (chunk: Buffer) => {
+			if (this.needBytes > 0) {
+				this.literals.push(chunk);
+				this.literalSize += chunk.length;
+			} else {
+				this.buffer = Buffer.concat([this.buffer, chunk]);
+			}
+			this.wake();
+		});
+		socket.on("error", (error: Error) => {
+			this.failure = error;
+			this.wake();
+		});
+		socket.on("close", () => {
+			this.failure = this.failure ?? new Error("connection closed");
+			this.wake();
+		});
+
+		await new Promise<void>((resolve, reject) => {
+			socket.once("secureConnect", resolve);
+			socket.once("error", reject);
+		});
+
+		const greeting = await this.readLine();
+		if (!greeting.startsWith("* OK")) throw new Error(greeting);
+	}
+
+	async login(user: string, password: string): Promise<void> {
+		await this.command(`LOGIN ${quoteMailbox(user)} ${quoteMailbox(password)}`);
+	}
+
+	async list(): Promise<FolderInfo[]> {
+		const folders: FolderInfo[] = [];
+		for (const item of await this.command('LIST "" "*"')) {
+			if (!item.line.startsWith("* LIST")) continue;
+			const match =
+				/^\* LIST \((?<flags>[^)]*)\) (?:"(?<delimiter>[^"]*)"|NIL) (?<name>.*)$/
+					.exec(item.line);
+			const groups = match?.groups;
+			if (!groups) continue;
+
+			let wire = groups.name.trim();
+			if (wire.startsWith('"') && wire.endsWith('"')) {
+				wire = wire.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, "\\");
+			}
+
+			folders.push({
+				wire,
+				name: decodeImapUtf7(wire),
+				delimiter: groups.delimiter ?? "",
+				selectable: !groups.flags.toUpperCase().includes("\\NOSELECT"),
+			});
+		}
+		return folders;
+	}
+
+	async select(wire: string): Promise<void> {
+		await this.command(`EXAMINE ${quoteMailbox(wire)}`);
+	}
+
+	async messageIds(): Promise<MessageRef[]> {
+		const refs: MessageRef[] = [];
+		const query = "UID FETCH 1:* (BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])";
+		for (const item of await this.command(query)) {
+			if (!item.literal) continue;
+			const uid = /UID (\d+)/.exec(item.line)?.[1];
+			if (!uid) continue;
+
+			const header = item.literal.toString("utf8");
+			const messageId = /^message-id:\s*(.+?)\s*$/im.exec(header)?.[1];
+			refs.push({ uid, key: messageKey(messageId, uid) });
+		}
+		return refs;
+	}
+
+	async download(uid: string): Promise<Buffer> {
+		const items = await this.command(`UID FETCH ${uid} (BODY.PEEK[])`);
+		const item = items.find(candidate => candidate.literal);
+		if (!item?.literal) throw new Error(`no message body for uid ${uid}`);
+		return item.literal;
+	}
+
+	disconnect(): void {
+		const socket = this.socket;
+		this.socket = null;
+		this.failure = new Error("cancelled");
+		this.wake();
+		socket?.destroy();
+	}
+
+	async logout(): Promise<void> {
+		const socket = this.socket;
+		if (!socket) return;
+		this.socket = null;
+		try {
+			await this.command("LOGOUT");
+		} catch {
+			// the server may close the socket before the tagged response
+		}
+		socket.end();
+	}
+
+	private wake(): void {
+		for (const waiter of this.waiters.splice(0)) waiter();
+	}
+
+	private async need(): Promise<void> {
+		if (this.failure) throw this.failure;
+		await new Promise<void>(resolve => this.waiters.push(resolve));
+		if (this.failure) throw this.failure;
+	}
+
+	private async readLine(): Promise<string> {
+		let end = this.buffer.indexOf("\r\n");
+		while (end < 0) {
+			await this.need();
+			end = this.buffer.indexOf("\r\n");
+		}
+		const line = this.buffer.subarray(0, end).toString("utf8");
+		this.buffer = this.buffer.subarray(end + 2);
+		return line;
+	}
+
+	private async readBytes(count: number): Promise<Buffer> {
+		this.needBytes = count;
+
+		if (this.buffer.length > 0) {
+			const size = Math.min(count, this.buffer.length);
+			this.literals.push(this.buffer.subarray(0, size));
+			this.literalSize += size;
+			this.buffer = this.buffer.subarray(size);
+		}
+
+		while (this.literalSize < count) await this.need();
+
+		const data = Buffer.allocUnsafe(count);
+		let offset = 0;
+		while (offset < count) {
+			const chunk = this.literals[0];
+			const size = Math.min(chunk.length, count - offset);
+			chunk.copy(data, offset, 0, size);
+			offset += size;
+			if (size === chunk.length) this.literals.shift();
+			else this.literals[0] = chunk.subarray(size);
+		}
+		this.literalSize -= count;
+		this.needBytes = 0;
+
+		if (this.literals.length > 0) {
+			this.buffer = Buffer.concat([...this.literals, this.buffer]);
+			this.literals = [];
+			this.literalSize = 0;
+		}
+
+		return data;
+	}
+
+	private async command(text: string): Promise<Item[]> {
+		const socket = this.socket;
+		if (!socket) throw new Error("not connected");
+
+		const tag = `a${++this.tag}`;
+		socket.write(`${tag} ${text}\r\n`);
+
+		const items: Item[] = [];
+		for (; ;) {
+			const line = await this.readLine();
+			const literal = /\{(\d+)\}$/.exec(line);
+			if (literal) {
+				items.push({ line, literal: await this.readBytes(Number(literal[1])) });
+				continue;
+			}
+			if (line.startsWith(`${tag} `)) {
+				if (!line.startsWith(`${tag} OK`)) throw new Error(line);
+				return items;
+			}
+			if (line.startsWith("* ")) items.push({ line });
+		}
+	}
+}
