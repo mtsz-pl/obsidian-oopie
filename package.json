@@ -1,6 +1,6 @@
 {
 	"name": "oopie",
-	"version": "1.0.0",
+	"version": "1.0.1",
 	"description": "Sync IMAP mail into your vault as EML files, Markdown sidecars and attachments.",
 	"main": "main.js",
 	"scripts": {
