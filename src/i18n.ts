@@ -21,6 +21,7 @@ export interface Translations {
 	label: string;
 	host: string;
 	port: string;
+	security: string;
 	user: string;
 	output: string;
 	outputDesc: string;
@@ -56,6 +57,7 @@ const en: Translations = {
 	label: "Label",
 	host: "IMAP host",
 	port: "IMAP port",
+	security: "Encryption",
 	user: "IMAP user",
 	output: "Output folder",
 	outputDesc: "Vault folder that receives this account's mail tree",
@@ -91,6 +93,7 @@ const pl: Translations = {
 	label: "Nazwa",
 	host: "Host IMAP",
 	port: "Port IMAP",
+	security: "Szyfrowanie",
 	user: "Użytkownik IMAP",
 	output: "Folder docelowy",
 	outputDesc: "Folder w skarbcu, do którego trafia poczta tego konta",

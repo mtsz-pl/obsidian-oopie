@@ -27,7 +27,7 @@ make deploy VAULT=/path/to/vault # copies the built plugin to `VAULT/.obsidian/p
 
 ## Security
 
-The plugin connects only to the IMAP server configured in its settings and sends data nowhere else. Passwords are stored in Obsidian's SecretStorage (the OS keychain), not in `data.json`.
+The plugin connects only to the IMAP server configured in its settings, over SSL/TLS (port 993) or STARTTLS (port 143), and sends data nowhere else. Passwords are stored in Obsidian's SecretStorage (the OS keychain), not in `data.json`.
 
 ## Mirrors
 

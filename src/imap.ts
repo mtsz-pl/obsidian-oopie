@@ -1,6 +1,15 @@
 import { createHash } from "crypto";
+import * as net from "net";
 import * as tls from "tls";
 import { decodeImapUtf7, quoteMailbox } from "./utf7";
+
+export type Security = "tls" | "starttls";
+
+const TIMEOUT_MS = 30_000;
+
+export function defaultPort(security: Security): number {
+	return security === "starttls" ? 143 : 993;
+}
 
 export interface FolderInfo {
 	wire: string;
@@ -25,7 +34,7 @@ export function messageKey(messageId: string | undefined, uid: string): string {
 }
 
 export class ImapClient {
-	private socket: tls.TLSSocket | null = null;
+	private socket: net.Socket | null = null;
 	private buffer = Buffer.alloc(0);
 	private literals: Buffer[] = [];
 	private literalSize = 0;
@@ -34,35 +43,88 @@ export class ImapClient {
 	private failure: Error | null = null;
 	private tag = 0;
 
-	async connect(host: string, port: number): Promise<void> {
+	async connect(host: string, port: number, security: Security = "tls"): Promise<void> {
+		if (security === "starttls") {
+			const plain = net.connect({ host, port });
+			this.attach(plain);
+			await this.ready(plain, "connect");
+
+			const greeting = await this.readLine();
+			if (!greeting.startsWith("* OK")) throw new Error(greeting);
+
+			await this.command("STARTTLS");
+			this.detach(plain);
+			this.reset();
+
+			const secure = tls.connect({ socket: plain, servername: host });
+			this.attach(secure);
+			await this.ready(secure, "secureConnect");
+			return;
+		}
+
 		const socket = tls.connect({ host, port, servername: host });
-		this.socket = socket;
-
-		socket.on("data", (chunk: Buffer) => {
-			if (this.needBytes > 0) {
-				this.literals.push(chunk);
-				this.literalSize += chunk.length;
-			} else {
-				this.buffer = Buffer.concat([this.buffer, chunk]);
-			}
-			this.wake();
-		});
-		socket.on("error", (error: Error) => {
-			this.failure = error;
-			this.wake();
-		});
-		socket.on("close", () => {
-			this.failure = this.failure ?? new Error("connection closed");
-			this.wake();
-		});
-
-		await new Promise<void>((resolve, reject) => {
-			socket.once("secureConnect", resolve);
-			socket.once("error", reject);
-		});
+		this.attach(socket);
+		await this.ready(socket, "secureConnect");
 
 		const greeting = await this.readLine();
 		if (!greeting.startsWith("* OK")) throw new Error(greeting);
+	}
+
+	get connected(): boolean {
+		return this.socket !== null && this.failure === null;
+	}
+
+	private readonly onData = (chunk: Buffer): void => {
+		if (this.needBytes > 0) {
+			this.literals.push(chunk);
+			this.literalSize += chunk.length;
+		} else {
+			this.buffer = Buffer.concat([this.buffer, chunk]);
+		}
+		this.wake();
+	};
+
+	private readonly onError = (error: Error): void => {
+		this.failure = error;
+		this.wake();
+	};
+
+	private readonly onClose = (): void => {
+		if (!this.failure) this.failure = new Error("connection closed");
+		this.wake();
+	};
+
+	private attach(socket: net.Socket): void {
+		this.socket = socket;
+		socket.setTimeout(TIMEOUT_MS, () => socket.destroy(new Error("connection timed out")));
+		socket.on("data", this.onData);
+		socket.on("error", this.onError);
+		socket.on("close", this.onClose);
+	}
+
+	private detach(socket: net.Socket): void {
+		socket.off("data", this.onData);
+		socket.off("error", this.onError);
+		socket.off("close", this.onClose);
+		socket.setTimeout(0);
+	}
+
+	private ready(socket: net.Socket, event: string): Promise<void> {
+		return new Promise((resolve, reject) => {
+			const fail = (error: Error): void => reject(error);
+			socket.once("error", fail);
+			socket.once(event, () => {
+				socket.off("error", fail);
+				resolve();
+			});
+		});
+	}
+
+	private reset(): void {
+		this.buffer = Buffer.alloc(0);
+		this.literals = [];
+		this.literalSize = 0;
+		this.needBytes = 0;
 	}
 
 	async login(user: string, password: string): Promise<void> {
@@ -131,12 +193,12 @@ export class ImapClient {
 	async logout(): Promise<void> {
 		const socket = this.socket;
 		if (!socket) return;
-		this.socket = null;
 		try {
 			await this.command("LOGOUT");
 		} catch {
 			// the server may close the socket before the tagged response
 		}
+		this.socket = null;
 		socket.end();
 	}
 

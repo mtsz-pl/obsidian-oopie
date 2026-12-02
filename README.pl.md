@@ -27,7 +27,7 @@ make deploy VAULT=/ścieżka/do/skarbca # kopiuje zbudowany plugin do `VAULT/.ob
 
 ## Bezpieczeństwo
 
-Wtyczka łączy się wyłącznie z serwerem IMAP podanym w ustawieniach i nie wysyła danych nigdzie indziej. Hasła są przechowywane w SecretStorage Obsidiana (pęk kluczy systemu), a nie w `data.json`.
+Wtyczka łączy się wyłącznie z serwerem IMAP podanym w ustawieniach, przez SSL/TLS (port 993) albo STARTTLS (port 143), i nie wysyła danych nigdzie indziej. Hasła są przechowywane w SecretStorage Obsidiana (pęk kluczy systemu), a nie w `data.json`.
 
 ## Lustrzane kopie
 

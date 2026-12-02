@@ -6,14 +6,16 @@ import {
 	SecretComponent,
 	SettingGroup,
 } from "obsidian";
-import type { SettingDefinitionItem } from "obsidian";
+import type { SettingDefinitionItem, TextComponent } from "obsidian";
 import { getTranslations } from "./i18n";
+import { defaultPort, type Security } from "./imap";
 import type OopiePlugin from "./main";
 
 export interface AccountSettings {
 	name: string;
 	host: string;
 	port: number;
+	security: Security;
 	user: string;
 	output: string;
 	secretId: string;
@@ -26,7 +28,8 @@ export interface OopieSettings {
 export const DEFAULT_ACCOUNT: AccountSettings = {
 	name: "",
 	host: "",
-	port: 993,
+	port: 0,
+	security: "tls",
 	user: "",
 	output: "Poczta",
 	secretId: "oopie-imap-password",
@@ -155,8 +158,32 @@ class AccountModal extends Modal {
 			});
 		});
 
-		textRow(t.port, String(draft.port), value => {
-			draft.port = Number(value) || 993;
+		let portField: TextComponent | undefined;
+
+		group.addSetting(setting => {
+			setting
+				.setName(t.security)
+				.addDropdown(dropdown => dropdown
+					.addOption("tls", "SSL/TLS")
+					.addOption("starttls", "STARTTLS")
+					.setValue(draft.security)
+					.onChange(value => {
+						draft.security = value as Security;
+						portField?.setPlaceholder(String(defaultPort(draft.security)));
+					}));
+		});
+
+		group.addSetting(setting => {
+			setting.setName(t.port).addText(input => {
+				input
+					.setPlaceholder(String(defaultPort(draft.security)))
+					.setValue(draft.port > 0 ? String(draft.port) : "")
+					.onChange(value => {
+						const port = Number(value);
+						draft.port = Number.isFinite(port) && port > 0 ? port : 0;
+					});
+				portField = input;
+			});
 		});
 
 		textRow(t.user, draft.user, value => {

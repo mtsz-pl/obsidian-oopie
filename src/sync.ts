@@ -118,6 +118,7 @@ export async function fetchAccount(
 	plan: AccountPlan,
 	account: string,
 	progress: Progress,
+	onError: (context: string, error: unknown) => void,
 	signal: AbortSignal,
 ): Promise<void> {
 	const t = getTranslations();
@@ -133,12 +134,20 @@ export async function fetchAccount(
 		for (const [index, message] of pending.entries()) {
 			if (signal.aborted) return;
 			const dir = join(item.target, message.key);
+			const path = join(dir, `${message.key}.eml`);
 			await ensureDir(app, dir);
 
-			const raw = toArrayBuffer(await client.download(message.uid));
-			await writeBinary(app, join(dir, `${message.key}.eml`), raw);
-			await saveDerived(app, dir, message.key, item.folder.name, account,
-				await new PostalMime().parse(raw));
+			try {
+				const raw = toArrayBuffer(await client.download(message.uid));
+				await writeBinary(app, path, raw);
+				await saveDerived(app, dir, message.key, item.folder.name, account,
+					await new PostalMime().parse(raw));
+			} catch (error) {
+				if (signal.aborted) return;
+				if (!client.connected) throw error;
+				await discard(app, path);
+				onError(`${item.folder.name}/${message.key}`, error);
+			}
 
 			done += 1;
 			progress(t.fetching(item.folder.name, index + 1, pending.length),
@@ -150,6 +159,14 @@ export async function fetchAccount(
 			if (remote.has(key)) continue;
 			await deleteFolder(app, join(item.target, key));
 		}
+	}
+}
+
+async function discard(app: App, path: string): Promise<void> {
+	try {
+		await app.vault.adapter.remove(path);
+	} catch {
+		// the file was never written
 	}
 }
 

@@ -1,6 +1,6 @@
 import { Notice, Plugin, ProgressBarComponent, normalizePath } from "obsidian";
 import { getTranslations } from "./i18n";
-import { ImapClient } from "./imap";
+import { defaultPort, ImapClient } from "./imap";
 import { fetchAccount, scanAccount, type AccountPlan, type Progress } from "./sync";
 import {
 	DEFAULT_ACCOUNT,
@@ -48,9 +48,14 @@ export default class OopiePlugin extends Plugin {
 
 	async loadSettings(): Promise<void> {
 		const data = (await this.loadData()) as Partial<OopieSettings> | null;
-		const accounts = Array.isArray(data?.accounts)
+		const stored = Array.isArray(data?.accounts)
 			? data.accounts
 			: [{ ...DEFAULT_ACCOUNT }];
+		const accounts = stored.map(account => {
+			const merged = { ...DEFAULT_ACCOUNT, ...account };
+			const port = merged.port === defaultPort(merged.security) ? 0 : merged.port;
+			return { ...merged, port };
+		});
 		this.settings = { ...DEFAULT_SETTINGS, ...data, accounts };
 	}
 
@@ -94,9 +99,14 @@ export default class OopiePlugin extends Plugin {
 		};
 
 		const failures: string[] = [];
-		const fail = (account: AccountSettings, error: unknown): void => {
-			failures.push(`${labelOf(account)}: ${(error as Error).message}`);
-			console.error("oopie", account.name, error);
+		const fail = (
+			account: AccountSettings,
+			error: unknown,
+			context?: string,
+		): void => {
+			const where = context ? `${labelOf(account)}: ${context}` : labelOf(account);
+			failures.push(`${where}: ${(error as Error).message}`);
+			console.error("oopie", account.name, context ?? "", error);
 		};
 
 		try {
@@ -120,7 +130,7 @@ export default class OopiePlugin extends Plugin {
 	private async syncAll(
 		accounts: AccountSettings[],
 		progress: Progress,
-		fail: (account: AccountSettings, error: unknown) => void,
+		fail: (account: AccountSettings, error: unknown, context?: string) => void,
 		signal: AbortSignal,
 	): Promise<void> {
 		const scanEnd = 0.4;
@@ -159,7 +169,7 @@ export default class OopiePlugin extends Plugin {
 						const done = [...fetchStates.values()].reduce((a, b) => a + b, 0);
 						progress(`${labelOf(account)}: ${message}`,
 							scale([scanEnd, 1], total === 0 ? 1 : done / total));
-					}, signal));
+					}, (context, error) => fail(account, error, context), signal));
 			} catch (error) {
 				if (!signal.aborted) fail(account, error);
 			}
@@ -188,7 +198,11 @@ export default class OopiePlugin extends Plugin {
 
 		const client = new ImapClient();
 		try {
-			await client.connect(account.host, account.port);
+			await client.connect(
+				account.host,
+				account.port || defaultPort(account.security),
+				account.security,
+			);
 			await client.login(account.user, password);
 			return client;
 		} catch (error) {
