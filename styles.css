@@ -1,27 +1,47 @@
 .oopie-notice {
-	width: 360px;
-	max-width: 360px;
+	width: 420px;
+	max-width: 90vw;
 }
 
-.oopie-notice-message {
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
-}
-
-.oopie-progress {
+.oopie-account-line {
 	display: flex;
 	align-items: center;
 	gap: 8px;
 }
 
-.oopie-progress-bar {
+.oopie-account-name {
+	flex: 0 0 auto;
+	font-weight: var(--font-medium);
+	white-space: nowrap;
+}
+
+.oopie-account-name::after {
+	content: "·";
+	margin-inline-start: 8px;
+	color: var(--text-faint);
+}
+
+.oopie-account-step {
 	flex: 1;
-	width: 0;
+	min-width: 0;
+	font-size: var(--font-ui-smaller);
+	color: var(--text-muted);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.oopie-account-bar {
+	width: 100%;
+	margin-top: 6px;
 }
 
 .oopie-cancel {
 	flex: 0 0 auto;
+}
+
+.oopie-cancel-hidden {
+	visibility: hidden;
 }
 
 .oopie-test-result {
