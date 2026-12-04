@@ -1,4 +1,4 @@
-import { App, normalizePath, sanitizeHTMLToDom, stringifyYaml } from "obsidian";
+import { App, TFile, normalizePath, parseYaml, sanitizeHTMLToDom, stringifyYaml } from "obsidian";
 import PostalMime from "postal-mime";
 import { getTranslations } from "./i18n";
 import type { FolderInfo, ImapClient, MessageRef } from "./imap";
@@ -61,6 +61,47 @@ function localKeys(app: App, target: string): Set<string> {
 	);
 }
 
+async function frontmatterOf(app: App, file: TFile): Promise<Record<string, unknown> | null> {
+	const cached = app.metadataCache.getFileCache(file)?.frontmatter;
+	if (cached && ("key" in cached || "message-id" in cached)) return cached;
+
+	const text = await app.vault.read(file);
+	const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
+	if (!match) return null;
+
+	try {
+		return parseYaml(match[1]);
+	} catch {
+		return null;
+	}
+}
+
+interface NoteInfo {
+	file: TFile;
+	frontmatter: Record<string, unknown>;
+}
+
+async function noteOf(app: App, dir: string, message: MessageRef): Promise<NoteInfo | null> {
+	const folder = app.vault.getFolderByPath(dir);
+	if (!folder) return null;
+
+	for (const child of folder.children) {
+		if (!(child instanceof TFile) || child.extension !== "md") continue;
+		const frontmatter = await frontmatterOf(app, child);
+		if (frontmatter?.key === message.key) return { file: child, frontmatter };
+	}
+	return null;
+}
+
+async function syncReadStatus(app: App, dir: string, message: MessageRef): Promise<void> {
+	const note = await noteOf(app, dir, message);
+	if (!note || note.frontmatter.read === message.seen) return;
+
+	await app.fileManager.processFrontMatter(note.file, data => {
+		data.read = message.seen;
+	});
+}
+
 export interface FolderPlan {
 	folder: FolderInfo;
 	target: string;
@@ -80,6 +121,7 @@ export async function scanAccount(
 	output: string,
 	progress: Progress,
 	signal: AbortSignal,
+	onError: (context: string, error: unknown) => void,
 ): Promise<AccountPlan> {
 	const t = getTranslations();
 	const folders = (await client.list()).filter(folder => folder.selectable);
@@ -100,6 +142,14 @@ export async function scanAccount(
 		const remote = new Set(messages.map(message => message.key));
 		const local = localKeys(app, target);
 		missing += messages.filter(message => !local.has(message.key)).length;
+		for (const message of messages) {
+			if (!local.has(message.key)) continue;
+			try {
+				await syncReadStatus(app, join(target, message.key), message);
+			} catch (error) {
+				onError(`${folder.name}/${message.key}/read`, error);
+			}
+		}
 		for (const key of local) if (!remote.has(key)) stale += 1;
 		plans.push({ folder, target, messages, local });
 		progress(t.scanning(folder.name, index + 1, folders.length), (index + 1) / folders.length);
@@ -143,7 +193,7 @@ export async function fetchAccount(
 						return;
 					}
 					const email = await new PostalMime().parse(raw);
-					await saveDerived(app, dir, message.key, item.folder.name, account, email);
+					await saveDerived(app, dir, message.key, item.folder.name, account, email, message.seen);
 				});
 			} catch (error) {
 				if (signal.aborted) return;
@@ -180,19 +230,17 @@ async function saveDerived(
 	folder: string,
 	account: string,
 	email: ParsedEmail,
+	seen: boolean,
 ): Promise<void> {
 	const note = noteName(email, key);
 	const entries = attachmentEntries(email, key, note);
 	const names = entries.map(entry => entry.name);
 
-	await app.vault.adapter.write(`${dir}/${note}`, renderNote(key, folder, email, account, names));
+	await app.vault.adapter.write(`${dir}/${note}`, renderNote(key, folder, email, account, names, seen));
 
 	for (const entry of entries) {
 		await app.vault.adapter.writeBinary(`${dir}/${entry.name}`, toArrayBuffer(entry.content));
 	}
-
-	const legacy = app.vault.getFileByPath(`${dir}/${key}.md`);
-	if (note !== `${key}.md` && legacy) await app.fileManager.trashFile(legacy);
 }
 
 function decodeEntities(text: string): string {
@@ -277,8 +325,10 @@ function renderNote(
 	email: ParsedEmail,
 	account: string,
 	attachments: string[],
+	seen: boolean,
 ): string {
-	const frontmatter: Record<string, string | string[]> = {
+	const frontmatter: Record<string, string | string[] | boolean> = {
+		key,
 		account,
 		folder,
 		subject: decodeEntities(email.subject ?? ""),
@@ -286,6 +336,7 @@ function renderNote(
 		to: decodeEntities(addressList(email.to)),
 		date: isoDate(email),
 		"message-id": email.messageId ?? "",
+		read: seen,
 	};
 	if (attachments.length > 0) {
 		frontmatter.attachments = attachments.map(name => `[[${name}]]`);

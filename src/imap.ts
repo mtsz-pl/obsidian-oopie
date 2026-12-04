@@ -24,6 +24,7 @@ export interface FolderInfo {
 export interface MessageRef {
 	uid: string;
 	key: string;
+	seen: boolean;
 }
 
 interface Item {
@@ -163,7 +164,7 @@ export class ImapClient {
 
 	async messageIds(): Promise<MessageRef[]> {
 		const refs: MessageRef[] = [];
-		const query = "UID FETCH 1:* (BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])";
+		const query = "UID FETCH 1:* (FLAGS BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])";
 		for (const item of await this.command(query)) {
 			if (!item.literal) continue;
 			const uid = /UID (\d+)/.exec(item.line)?.[1];
@@ -171,7 +172,8 @@ export class ImapClient {
 
 			const header = item.literal.toString("utf8");
 			const messageId = /^message-id:\s*(.+?)\s*$/im.exec(header)?.[1];
-			refs.push({ uid, key: messageKey(messageId, uid) });
+			const seen = /\\Seen\b/i.test(item.line);
+			refs.push({ uid, key: messageKey(messageId, uid), seen });
 		}
 		return refs;
 	}
@@ -273,20 +275,30 @@ export class ImapClient {
 		socket.write(`${tag} ${text}\r\n`);
 
 		const items: Item[] = [];
+		let appendTo: Item | null = null;
 		for (; ;) {
 			const line = await this.readLine();
 			const literal = /\{(\d+)\}$/.exec(line);
 			if (literal) {
 				const size = Number(literal[1]);
 				if (size > MAX_LITERAL) throw new Error(`literal too large (${size} bytes)`);
-				items.push({ line, literal: await this.readBytes(size) });
+				const item: Item = { line, literal: await this.readBytes(size) };
+				items.push(item);
+				appendTo = item;
 				continue;
 			}
 			if (line.startsWith(`${tag} `)) {
 				if (!line.startsWith(`${tag} OK`)) throw new Error(line);
 				return items;
 			}
-			if (line.startsWith("* ")) items.push({ line });
+			if (line.startsWith("* ")) {
+				const item: Item = { line };
+				items.push(item);
+				appendTo = null;
+			} else if (appendTo) {
+				appendTo.line += line;
+				appendTo = null;
+			}
 		}
 	}
 }

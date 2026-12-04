@@ -105,7 +105,8 @@ export default class OopiePlugin extends Plugin {
 
 		try {
 			const plan = await this.withClient(account, clients, client =>
-				scanAccount(this.app, client, account.output.trim(), report(0), controller.signal));
+				scanAccount(this.app, client, account.output.trim(), report(0), controller.signal,
+					(context, error) => fail(error, context)));
 			if (controller.signal.aborted) return;
 			bar.setValue(40);
 
