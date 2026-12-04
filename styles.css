@@ -44,6 +44,11 @@
 	visibility: hidden;
 }
 
+.oopie-ribbon-disabled {
+	opacity: 0.5;
+	pointer-events: none;
+}
+
 .oopie-test-result {
 	margin-inline-end: auto;
 	align-self: center;

@@ -15,14 +15,15 @@ export default class OopiePlugin extends Plugin {
 	settings: OopieSettings = { accounts: [{ ...DEFAULT_ACCOUNT }] };
 	private readonly t = getTranslations();
 	private readonly clients = new Set<ImapClient>();
+	private ribbon: HTMLElement | null = null;
 	private running = false;
 
 	async onload(): Promise<void> {
 		await this.loadSettings();
 		this.addSettingTab(new OopieSettingTab(this.app, this));
-		const ribbon = this.addRibbonIcon("mail", this.t.ribbonSync, () => void this.run());
+		this.ribbon = this.addRibbonIcon("mail", this.t.ribbonSync, () => void this.run());
 
-		this.registerDomEvent(ribbon, "contextmenu", (event: MouseEvent) => {
+		this.registerDomEvent(this.ribbon, "contextmenu", (event: MouseEvent) => {
 			event.preventDefault();
 			event.stopPropagation();
 
@@ -72,6 +73,13 @@ export default class OopiePlugin extends Plugin {
 		await this.saveData(this.settings);
 	}
 
+	private setRunning(running: boolean): void {
+		this.running = running;
+		if (!this.ribbon) return;
+		this.ribbon.toggleClass("oopie-ribbon-disabled", running);
+		this.ribbon.setAttr("aria-disabled", String(running));
+	}
+
 	private async run(selected?: AccountSettings[]): Promise<void> {
 		if (this.running) return;
 
@@ -81,11 +89,11 @@ export default class OopiePlugin extends Plugin {
 			return;
 		}
 
-		this.running = true;
+		this.setRunning(true);
 		try {
 			await Promise.all(accounts.map(account => this.syncAccount(account)));
 		} finally {
-			this.running = false;
+			this.setRunning(false);
 		}
 	}
 
