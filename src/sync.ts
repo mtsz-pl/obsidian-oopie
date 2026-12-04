@@ -70,7 +70,7 @@ async function frontmatterOf(app: App, file: TFile): Promise<Record<string, unkn
 	if (!match) return null;
 
 	try {
-		return parseYaml(match[1]);
+		return parseYaml(match[1]) as Record<string, unknown> | null;
 	} catch {
 		return null;
 	}
@@ -97,7 +97,7 @@ async function syncReadStatus(app: App, dir: string, message: MessageRef): Promi
 	const note = await noteOf(app, dir, message);
 	if (!note || note.frontmatter.read === message.seen) return;
 
-	await app.fileManager.processFrontMatter(note.file, data => {
+	await app.fileManager.processFrontMatter(note.file, (data: Record<string, unknown>) => {
 		data.read = message.seen;
 	});
 }
