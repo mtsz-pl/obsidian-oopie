@@ -1,6 +1,24 @@
 .oopie-notice {
 	width: 420px;
 	max-width: 90vw;
+	background-color: var(--background-primary);
+	color: var(--text-normal);
+	border: 1px solid var(--background-modifier-border);
+	box-shadow: var(--shadow-s);
+}
+
+.oopie-notice .oopie-account-line {
+	color: var(--text-normal);
+}
+
+.oopie-notice .oopie-cancel {
+	background-color: var(--interactive-normal);
+	color: var(--text-normal);
+	border: 1px solid var(--background-modifier-border);
+}
+
+.oopie-notice .oopie-cancel:hover {
+	background-color: var(--interactive-hover);
 }
 
 .oopie-account-line {
@@ -34,6 +52,14 @@
 .oopie-account-bar {
 	width: 100%;
 	margin-top: 6px;
+	accent-color: var(--interactive-accent);
+	background: var(--background-modifier-border);
+	border-radius: var(--radius-s);
+	overflow: hidden;
+}
+
+.oopie-account-bar .progress-bar-indicator {
+	background: var(--interactive-accent);
 }
 
 .oopie-cancel {
