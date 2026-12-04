@@ -1,4 +1,4 @@
-import { Notice, Plugin, ProgressBarComponent } from "obsidian";
+import { Menu, Notice, Plugin, ProgressBarComponent } from "obsidian";
 import { accountLabel, connectAccount } from "./account";
 import { getTranslations } from "./i18n";
 import { defaultPort, type ImapClient } from "./imap";
@@ -20,7 +20,30 @@ export default class OopiePlugin extends Plugin {
 	async onload(): Promise<void> {
 		await this.loadSettings();
 		this.addSettingTab(new OopieSettingTab(this.app, this));
-		this.addRibbonIcon("mail", this.t.ribbonSync, () => void this.run());
+		const ribbon = this.addRibbonIcon("mail", this.t.ribbonSync, () => void this.run());
+
+		this.registerDomEvent(ribbon, "contextmenu", (event: MouseEvent) => {
+			event.preventDefault();
+			event.stopPropagation();
+
+			const menu = new Menu();
+			menu.addItem(item => item
+				.setTitle(this.t.syncAll)
+				.setIcon("refresh-cw")
+				.onClick(() => void this.run()));
+
+			if (this.settings.accounts.length > 0) {
+				menu.addSeparator();
+				for (const account of this.settings.accounts) {
+					menu.addItem(item => item
+						.setTitle(accountLabel(account))
+						.setIcon("mail")
+						.onClick(() => void this.run([account])));
+				}
+			}
+
+			menu.showAtMouseEvent(event);
+		});
 
 		this.addCommand({
 			id: "sync-all",
@@ -49,10 +72,10 @@ export default class OopiePlugin extends Plugin {
 		await this.saveData(this.settings);
 	}
 
-	private async run(): Promise<void> {
+	private async run(selected?: AccountSettings[]): Promise<void> {
 		if (this.running) return;
 
-		const accounts = this.settings.accounts.filter(account => account.output.trim());
+		const accounts = (selected ?? this.settings.accounts).filter(account => account.output.trim());
 		if (accounts.length === 0) {
 			new Notice(this.t.configureAccount);
 			return;
