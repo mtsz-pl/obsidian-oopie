@@ -7,20 +7,6 @@
 	box-shadow: var(--shadow-s);
 }
 
-.oopie-notice .oopie-account-line {
-	color: var(--text-normal);
-}
-
-.oopie-notice .oopie-cancel {
-	background-color: var(--interactive-normal);
-	color: var(--text-normal);
-	border: 1px solid var(--background-modifier-border);
-}
-
-.oopie-notice .oopie-cancel:hover {
-	background-color: var(--interactive-hover);
-}
-
 .oopie-account-line {
 	display: flex;
 	align-items: center;
@@ -68,6 +54,20 @@
 
 .oopie-cancel-hidden {
 	visibility: hidden;
+}
+
+.oopie-notice .oopie-account-line {
+	color: var(--text-normal);
+}
+
+.oopie-notice .oopie-cancel {
+	background-color: var(--interactive-normal);
+	color: var(--text-normal);
+	border: 1px solid var(--background-modifier-border);
+}
+
+.oopie-notice .oopie-cancel:hover {
+	background-color: var(--interactive-hover);
 }
 
 .oopie-ribbon-disabled {

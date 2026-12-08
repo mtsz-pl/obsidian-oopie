@@ -6,14 +6,21 @@
 	"scripts": {
 		"dev": "esbuild src/main.ts --bundle --format=cjs --sourcemap=inline --watch --platform=node --external:obsidian --outfile=main.js",
 		"build": "npm run typecheck && esbuild src/main.ts --bundle --minify --format=cjs --platform=node --external:obsidian --outfile=main.js",
-		"typecheck": "tsc --noEmit"
+		"typecheck": "tsc --noEmit",
+		"lint": "eslint .",
+		"lint:css": "stylelint styles.css",
+		"check": "npm run typecheck && npm run lint && npm run lint:css"
 	},
 	"author": "mtsz.pl",
 	"license": "MIT",
 	"devDependencies": {
 		"@types/node": "^26.6.11",
 		"esbuild": "^0.28.2",
+		"eslint": "^9.39.5",
+		"eslint-plugin-obsidianmd": "^0.6.0",
 		"obsidian": "^1.14.4",
+		"stylelint": "^17.16.0",
+		"stylelint-config-obsidianmd": "^0.1.0",
 		"typescript": "^5.9.0"
 	},
 	"dependencies": {

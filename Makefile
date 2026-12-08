@@ -2,13 +2,16 @@ VAULT ?= ../Obsidian/Mateusz
 PLUGIN_DIR := $(VAULT)/.obsidian/plugins/oopie
 .DEFAULT_GOAL := all
 
-.PHONY: clean deps build deploy all
+.PHONY: clean deps check build deploy all
 
 clean:
 	rm -rf node_modules
 
 deps:
 	npm ci
+
+check:
+	npm run check
 
 build:
 	npm run build
