@@ -276,9 +276,9 @@ function isoDate(email: ParsedEmail): string {
 	return Number.isNaN(date.getTime()) ? "" : date.toISOString();
 }
 
-function safeFilename(name: string, fallback: string): string {
-	const base = (name.split(/[\\/]/).pop() ?? "").trim().replace(/^[. ]+|[. ]+$/g, "");
-	let cleaned = base.replace(/[\p{Cc}<>:"/\\|?*[\]]/gu, "_");
+function safeName(name: string, fallback: string): string {
+	const base = name.trim().replace(/^[. ]+|[. ]+$/g, "");
+	let cleaned = base.replace(/[\p{Cc}<>:"/\\|?*[\]#]/gu, "_");
 	if (!cleaned) return fallback;
 
 	const dot = cleaned.indexOf(".");
@@ -290,7 +290,7 @@ function safeFilename(name: string, fallback: string): string {
 }
 
 function noteName(email: ParsedEmail, key: string): string {
-	const subject = safeFilename(decodeEntities(email.subject ?? ""), key);
+	const subject = safeName(decodeEntities(email.subject ?? ""), key);
 	return `${subject.slice(0, 60).replace(/[. ]+$/, "") || key}.md`;
 }
 
@@ -302,7 +302,7 @@ function attachmentEntries(email: ParsedEmail, key: string, note: string): Attac
 	for (const [index, attachment] of email.attachments.entries()) {
 		if (!attachment.filename || attachment.disposition === "inline") continue;
 
-		let name = safeFilename(attachment.filename, `attachment-${index + 1}`);
+		let name = safeName(attachment.filename, `attachment-${index + 1}`);
 		const count = seen.get(name) ?? 0;
 		seen.set(name, count + 1);
 
